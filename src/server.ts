@@ -32,15 +32,53 @@ async function createGmailClient() {
   });
 }
 
-function createRawEmail(to: string, subject: string, body: string) {
-  const message = [
-    `To: ${to}`,
-    `Subject: ${subject}`,
-    "Content-Type: text/plain; charset=utf-8",
+const attachmentSchema = z.array(z.object({
+  path: z.string().min(1).describe("Absolute or repository-relative path to the file to attach"),
+  filename: z.string().min(1).optional().describe("Name shown to the recipient; defaults to the file's name"),
+  contentType: z.string().min(1).optional().describe("MIME type; inferred from the filename when omitted"),
+})).optional();
+
+function encodeHeader(value: string) {
+  if (/^[\x20-\x7e]*$/.test(value)) return value;
+  return `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
+}
+
+function safeHeader(value: string) {
+  if (/[\r\n]/.test(value)) throw new Error("Email headers cannot contain newlines");
+  return value;
+}
+
+async function createRawEmail(
+  to: string,
+  subject: string,
+  body: string,
+  attachments: { path: string; filename?: string; contentType?: string }[] = [],
+) {
+  const headers = [
+    `To: ${safeHeader(to)}`,
+    `Subject: ${encodeHeader(safeHeader(subject))}`,
     "MIME-Version: 1.0",
-    "",
-    body,
-  ].join("\r\n");
+  ];
+  let message: string;
+
+  if (attachments.length === 0) {
+    message = [...headers, "Content-Type: text/plain; charset=utf-8", "", body].join("\r\n");
+  } else {
+    const boundary = `gmail-mcp-${crypto.randomUUID()}`;
+    headers.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
+    const parts = [
+      `--${boundary}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${Buffer.from(body, "utf8").toString("base64").replace(/.{1,76}/g, "$&\r\n").trimEnd()}`,
+    ];
+    for (const attachment of attachments) {
+      const filename = safeHeader(attachment.filename ?? path.basename(attachment.path));
+      const data = await readFile(path.isAbsolute(attachment.path) ? attachment.path : path.resolve(attachment.path));
+      const contentType = safeHeader(attachment.contentType ?? "application/octet-stream");
+      const encoded = data.toString("base64").replace(/.{1,76}/g, "$&\r\n").trimEnd();
+      parts.push(`--${boundary}\r\nContent-Type: ${contentType}; name="${filename.replace(/["\\]/g, "\\$&")}"\r\nContent-Disposition: attachment; filename="${filename.replace(/["\\]/g, "\\$&")}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${encoded}`);
+    }
+    parts.push(`--${boundary}--`);
+    message = `${headers.join("\r\n")}\r\n\r\n${parts.join("\r\n")}`;
+  }
 
   return Buffer.from(message).toString("base64url");
 }
@@ -58,12 +96,13 @@ server.tool(
     to: z.string().email(),
     subject: z.string().min(1),
     body: z.string().min(1),
+    attachments: attachmentSchema,
   },
-  async ({ to, subject, body }) => {
+  async ({ to, subject, body, attachments }) => {
     try {
       const gmail = await createGmailClient();
 
-      const raw = createRawEmail(to, subject, body);
+      const raw = await createRawEmail(to, subject, body, attachments);
 
       const response = await gmail.users.messages.send({
         userId: "me",
@@ -102,12 +141,13 @@ server.tool(
     to: z.string().email(),
     subject: z.string().min(1),
     body: z.string().min(1),
+    attachments: attachmentSchema,
   },
-  async ({ to, subject, body }) => {
+  async ({ to, subject, body, attachments }) => {
     try {
       const gmail = await createGmailClient();
 
-      const raw = createRawEmail(to, subject, body);
+      const raw = await createRawEmail(to, subject, body, attachments);
 
       const response = await gmail.users.drafts.create({
         userId: "me",
