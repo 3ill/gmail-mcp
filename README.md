@@ -17,8 +17,8 @@ A local [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server 
 
 ## Features
 
-- **`create_draft`** — creates a plain-text Gmail draft.
-- **`send_email`** — sends a plain-text email using the connected Gmail account.
+- **`create_draft`** — creates a plain-text Gmail draft, optionally with file attachments.
+- **`send_email`** — sends a plain-text email using the connected Gmail account, optionally with file attachments.
 - Uses Gmail's `gmail.compose` and `gmail.send` OAuth scopes.
 - Communicates with AI clients over stdio; credentials stay on your computer.
 
@@ -165,8 +165,11 @@ Once connected, ask your AI client to create a draft or send a message. For exam
 
 - “Create a Gmail draft to alex@example.com with subject `Project update` and a short status summary.”
 - “Send an email to alex@example.com with subject `Meeting time` and this message: `Can we meet at 2 PM tomorrow?`”
+- “Send an email to alex@example.com with subject `Invoice` and attach `/home/me/invoice.pdf`.”
 
 `send_email` requires explicit user confirmation of the recipient, subject, and message before sending. Review the details carefully; sending an email cannot be undone from this tool. Use `create_draft` when you want to review or edit the message in Gmail first.
+
+Both tools accept an optional `attachments` array. Each item has a `path` (absolute or relative to the server's working directory), and may include a `filename` and `contentType`. For example: `[{"path":"/home/me/report.pdf"}]`. The file is read from the machine running this MCP server; only attach files the user intended to share.
 
 ## Troubleshooting
 
