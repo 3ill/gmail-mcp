@@ -48,6 +48,130 @@ function safeHeader(value: string) {
   return value;
 }
 
+function decodeBase64Url(value: string): string {
+  return Buffer.from(value.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+}
+
+function extractMessageBody(payload: any): string {
+  if (payload?.body?.data && (!payload.mimeType || payload.mimeType === "text/plain")) {
+    return decodeBase64Url(payload.body.data);
+  }
+  const parts = payload?.parts ?? [];
+  for (const part of parts) {
+    const body = extractMessageBody(part);
+    if (body) return body;
+  }
+  return "";
+}
+
+function headerValue(headers: any[] | undefined, name: string): string {
+  return headers?.find((header) => header.name?.toLowerCase() === name.toLowerCase())?.value ?? "";
+}
+
+function messageSummary(message: any) {
+  const headers = message.payload?.headers;
+  return {
+    id: message.id,
+    threadId: message.threadId,
+    from: headerValue(headers, "From"),
+    to: headerValue(headers, "To"),
+    subject: headerValue(headers, "Subject"),
+    date: headerValue(headers, "Date"),
+    snippet: message.snippet ?? "",
+  };
+}
+
+async function listMessages(query: string | undefined, maxResults: number) {
+  const gmail = await createGmailClient();
+  const listed = await gmail.users.messages.list({ userId: "me", q: query, maxResults });
+  const messages = await Promise.all((listed.data.messages ?? []).map(async ({ id }) => {
+    if (!id) return null;
+    const result = await gmail.users.messages.get({ userId: "me", id, format: "full" });
+    return messageSummary(result.data);
+  }));
+  return messages.filter(Boolean);
+}
+
+const listInput = {
+  maxResults: z.number().int().min(1).max(100).default(20).describe("Maximum number of messages to return (1–100)"),
+};
+
+const server = new McpServer({
+  name: "gmail-mcp",
+  version: "1.0.0",
+});
+
+server.tool(
+  "list_emails",
+  "List recent Gmail messages, with sender, subject, date, snippet, and message ID.",
+  listInput,
+  async ({ maxResults }) => {
+    try {
+      const messages = await listMessages(undefined, maxResults);
+      return { content: [{ type: "text", text: JSON.stringify(messages, null, 2) }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: "text", text: `Failed to list emails: ${error instanceof Error ? error.message : "Unknown error"}` }] };
+    }
+  },
+);
+
+server.tool(
+  "search_emails",
+  "Search Gmail using Gmail search syntax (for example from:alice@example.com, subject:invoice, or newer_than:7d).",
+  { query: z.string().min(1), ...listInput },
+  async ({ query, maxResults }) => {
+    try {
+      const messages = await listMessages(query, maxResults);
+      return { content: [{ type: "text", text: JSON.stringify(messages, null, 2) }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: "text", text: `Failed to search emails: ${error instanceof Error ? error.message : "Unknown error"}` }] };
+    }
+  },
+);
+
+server.tool(
+  "read_email",
+  "Read a Gmail message by its message ID, including headers and plain-text body.",
+  { messageId: z.string().min(1) },
+  async ({ messageId }) => {
+    try {
+      const gmail = await createGmailClient();
+      const result = await gmail.users.messages.get({ userId: "me", id: messageId, format: "full" });
+      const message = result.data;
+      const headers = message.payload?.headers;
+      const output = {
+        id: message.id,
+        threadId: message.threadId,
+        from: headerValue(headers, "From"),
+        to: headerValue(headers, "To"),
+        cc: headerValue(headers, "Cc"),
+        subject: headerValue(headers, "Subject"),
+        date: headerValue(headers, "Date"),
+        snippet: message.snippet ?? "",
+        body: extractMessageBody(message.payload),
+      };
+      return { content: [{ type: "text", text: JSON.stringify(output, null, 2) }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: "text", text: `Failed to read email: ${error instanceof Error ? error.message : "Unknown error"}` }] };
+    }
+  },
+);
+
+server.tool(
+  "delete_email",
+  "Move a Gmail message to Trash. Use only after the user explicitly confirms which message to delete; this action is reversible from Gmail Trash until it is permanently deleted there.",
+  { messageId: z.string().min(1) },
+  async ({ messageId }) => {
+    try {
+      const gmail = await createGmailClient();
+      await gmail.users.messages.trash({ userId: "me", id: messageId });
+      return { content: [{ type: "text", text: `Email moved to Trash. Message ID: ${messageId}` }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: "text", text: `Failed to delete email: ${error instanceof Error ? error.message : "Unknown error"}` }] };
+    }
+  },
+);
+
 async function createRawEmail(
   to: string,
   subject: string,
@@ -82,11 +206,6 @@ async function createRawEmail(
 
   return Buffer.from(message).toString("base64url");
 }
-
-const server = new McpServer({
-  name: "gmail-mcp",
-  version: "1.0.0",
-});
 
 // Send email
 server.tool(
