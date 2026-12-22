@@ -4,7 +4,7 @@
 ![Protocol: MCP](https://img.shields.io/badge/protocol-MCP-blue)
 ![Runtime: Node.js](https://img.shields.io/badge/runtime-Node.js-green)
 
-A local [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that lets compatible AI clients create Gmail drafts and send email through your Google account.
+A local [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server that lets compatible AI clients read, search, list, delete, draft, and send email through your Google account.
 
 ## Labels
 
@@ -14,12 +14,17 @@ A local [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server 
 | **Google OAuth** | Requires a Google OAuth client and a one-time browser authorization. |
 | **Send enabled** | Provides a tool that sends email. The client is instructed to send only after you explicitly confirm the recipient, subject, and message. |
 | **Draft enabled** | Provides a tool that saves a draft without sending it. |
+| **Mail access** | Reads and searches messages and can move confirmed messages to Trash. |
 
 ## Features
 
 - **`create_draft`** — creates a plain-text Gmail draft, optionally with file attachments.
 - **`send_email`** — sends a plain-text email using the connected Gmail account, optionally with file attachments.
-- Uses Gmail's `gmail.compose` and `gmail.send` OAuth scopes.
+- **`list_emails`** — lists recent messages with sender, subject, date, snippet, and ID.
+- **`search_emails`** — searches using Gmail search syntax.
+- **`read_email`** — reads a message by ID, including its plain-text body.
+- **`delete_email`** — moves a message to Trash after the user confirms the message.
+- Uses Gmail's `gmail.modify`, `gmail.compose`, and `gmail.send` OAuth scopes.
 - Communicates with AI clients over stdio; credentials stay on your computer.
 
 ## Requirements
@@ -167,7 +172,7 @@ Once connected, ask your AI client to create a draft or send a message. For exam
 - “Send an email to alex@example.com with subject `Meeting time` and this message: `Can we meet at 2 PM tomorrow?`”
 - “Send an email to alex@example.com with subject `Invoice` and attach `/home/me/invoice.pdf`.”
 
-`send_email` requires explicit user confirmation of the recipient, subject, and message before sending. Review the details carefully; sending an email cannot be undone from this tool. Use `create_draft` when you want to review or edit the message in Gmail first.
+`send_email` requires explicit user confirmation of the recipient, subject, and message before sending. `delete_email` requires explicit confirmation of the message to delete and moves it to Trash. Use `create_draft` when you want to review or edit a message in Gmail first. The new read tools require Gmail authorization again: run `npm run auth` and grant the updated permissions.
 
 Both tools accept an optional `attachments` array. Each item has a `path` (absolute or relative to the server's working directory), and may include a `filename` and `contentType`. For example: `[{"path":"/home/me/report.pdf"}]`. The file is read from the machine running this MCP server; only attach files the user intended to share.
 
@@ -183,7 +188,7 @@ Both tools accept an optional `attachments` array. Each item has a `path` (absol
 
 - Never commit, publish, or share `credentials.json` or `token.json`.
 - The server can send email through the authorized Gmail account. Only connect it to clients and machines you trust.
-- OAuth access is limited to sending and composing email by the scopes requested by this project.
+- OAuth access includes reading, modifying (including moving messages to Trash), sending, and composing email through the scopes requested by this project.
 - Revoke the app's access from your Google Account security settings if you no longer want this server authorized.
 
 ## Development
